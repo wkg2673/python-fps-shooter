@@ -51,7 +51,7 @@ WHITE, BLACK = H('#ffffff'), H('#000000')
 ACCENT, PANEL = H('#00e5ff'), H('#16213a')
 
 # ====================================================================== settings
-SETTINGS = dict(sensitivity=40, fov=90, volume=0.7, difficulty=1, show_fps=False)
+SETTINGS = dict(sensitivity=40, fov=90, volume=0.7, difficulty=1, show_fps=True)
 DIFFICULTY = [('Easy', 0.65, 0.8), ('Normal', 1.0, 1.0), ('Hard', 1.5, 1.35)]   # name, dmg dealt to player, zombie hp
 
 
@@ -1581,7 +1581,7 @@ class Menu:
             ('Master volume', lambda: f"{int(SETTINGS['volume'] * 100)}%", step('volume', 0, 1, 0.1)),
             ('Difficulty', lambda: DIFFICULTY[SETTINGS['difficulty']][0],
              lambda d: SETTINGS.update(difficulty=(SETTINGS['difficulty'] + d) % len(DIFFICULTY))),
-            ('Show FPS', lambda: 'On' if SETTINGS['show_fps'] else 'Off', toggle_fps),
+            ('Show FPS (dev only)', lambda: 'On' if SETTINGS['show_fps'] else 'Off', toggle_fps),
             ('Fullscreen', lambda: 'On' if window.fullscreen else 'Off', toggle_fs),
         ]
         vals = []
@@ -1883,10 +1883,11 @@ G = app = SUN = AMB = None
 def main():
     global G, app, SUN, AMB
     load_settings()
-    app = Ursina(title='Neon Arena', borderless=False)
-    application.development_mode = False
+    app = Ursina(title='Neon Arena', borderless=False, development_mode=False)
+    application.development_mode = True
     window.exit_button.visible = False
     window.fps_counter.enabled = SETTINGS['show_fps']
+    window.cog_menu.enabled = False
     Text.default_resolution = 1080 * Text.size
     try:
         app.render.setAntialias(AntialiasAttrib.MAuto)

@@ -1372,11 +1372,6 @@ class HUD:
             Entity(parent=self.scope_e, model='quad', color=BLACK, scale=(bw, 1.2), x=sx * (0.475 + bw / 2))
         Entity(parent=self.scope_e, model='quad', color=BLACK, scale=(0.95, 0.002))
         Entity(parent=self.scope_e, model='quad', color=BLACK, scale=(0.002, 0.95))
-        # controls hint
-        self.hint = T(f'WASD move | LMB shoot | RMB aim | R reload | 1-{len(WEAPONS)} weapons | Shift sprint | '
-                      'Ctrl crouch | Tab scores', origin=(0, 0), position=(0, -0.495), scale=0.9,
-                      color=Color(1, 1, 1, .35))
-        self.hint_t = 12.0
 
     def set(self, key, widget, value):
         if self.cache.get(key) != value:
@@ -1487,9 +1482,6 @@ class HUD:
             self.toast_t -= dt
             if self.toast_t <= 0:
                 self.toast_txt.text = ''
-        self.hint_t -= dt
-        if self.hint_t <= 0:
-            self.hint.enabled = False
         # scoreboard
         show = bool(held_keys['tab'])
         self.score_txt.enabled = show
@@ -1860,8 +1852,6 @@ class Game:
                     self.menu.back()       # e.g. leave the settings sub-screen first
             elif self.state == 'menu':
                 self.menu.back()
-            elif self.state == 'over':
-                self.to_menu()
             return
         if self.state != 'playing' or not self.player.alive:
             return

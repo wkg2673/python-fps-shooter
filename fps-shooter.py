@@ -1880,6 +1880,17 @@ class Game:
                 if isinstance(enemy, Enemy):
                     enemy.set_xray(self.xray_mode)
 
+            notification = Text(
+                text='X-Ray mode activated' if self.xray_mode else 'X-Ray mode deactivated',
+                origin=(0, 0),
+                position=(0, 0.4),
+                scale=2,
+                color=color.red if self.xray_mode else color.white
+            )
+
+            notification.fade_out(duration=0.6, delay=1.0)
+            destroy(notification, delay=1.9)
+
             print("X-RAY MODE:", "ON" if self.xray_mode else "OFF")
             return
         

@@ -17,8 +17,6 @@ try:
 except Exception:                         # very old ursina: falls back to flat colours
     LIT_SHADER = None
 
-import array, json, math, random, wave    # noqa: E402,F811  (re-import: make sure star-import didn't shadow)
-
 APP_DIR = Path(__file__).resolve().parent
 SFX_DIR = APP_DIR / '_sfx_v1'
 SETTINGS_FILE = APP_DIR / 'neon_arena_settings.json'
@@ -63,6 +61,18 @@ def load_settings():
     except Exception:
         pass
 
+    def sane(key, typ, lo, hi, default):
+        try:
+            SETTINGS[key] = clamp(typ(SETTINGS[key]), lo, hi)
+        except Exception:
+            SETTINGS[key] = default
+
+    sane('sensitivity', int, 5, 120, 40)
+    sane('fov', int, 70, 110, 90)
+    sane('volume', float, 0.0, 1.0, 0.7)
+    sane('difficulty', int, 0, len(DIFFICULTY) - 1, 1)
+    SETTINGS['show_fps'] = bool(SETTINGS.get('show_fps', False))
+
 
 def save_settings():
     try:
@@ -105,6 +115,13 @@ WEAPONS = {
         pos=(0.27, -0.28, 0.5),
         parts=[((0, 0, 0.32), (0.06, 0.08, 0.9), '#2a2f38'), ((0, 0.085, 0.25), (0.05, 0.05, 0.3), '#1b3a5c'),
                ((0, -0.02, -0.14), (0.06, 0.11, 0.25), '#3a3f4a'), ((0, 0.015, 0.9), (0.025, 0.025, 0.3), '#202328')]),
+    'revolver': dict(
+        name='Magnum Revolver', damage=52, rate=0.5, mag=6, reserve=42, reload=1.7, spread=0.008, pellets=1,
+        auto=False, kick=2.8, range=200, falloff=0, head=2.3, zoom=1.35, sound='revolver', muzzle=0.45,
+        pos=(0.27, -0.27, 0.55),
+        parts=[((0, 0, 0.22), (0.06, 0.08, 0.44), '#3a3f4a'), ((0, -0.09, 0.04), (0.05, 0.13, 0.08), '#6a4a2e'),
+               ((0, 0.075, 0.18), (0.025, 0.025, 0.24), '#8b939e'), ((0, 0, 0.0), (0.075, 0.06, 0.06), '#8b939e'),
+               ((0, -0.005, 0.37), (0.028, 0.028, 0.2), '#202328')]),
 }
 
 # ====================================================================== DATA: enemies
@@ -207,6 +224,7 @@ def _shot(dur, base, decay, nz=0.8):
 SYNTH = {
     'pistol': _shot(0.20, 170, 26), 'smg': _shot(0.14, 210, 34), 'rifle': _shot(0.22, 130, 24),
     'shotgun': _shot(0.42, 85, 12, 1.1), 'sniper': _shot(0.75, 60, 8, 1.0), 'enemy_shot': _shot(0.16, 260, 30, 0.6),
+    'revolver': _shot(0.34, 95, 18, 1.0),
     'reload1': (0.07, lambda t, p: (math.sin(TAU * 1100 * t) * 0.6 + _n() * 0.4) * math.exp(-t * 70)),
     'reload2': (0.10, lambda t, p: (math.sin(TAU * 420 * t) * 0.7 + _n() * 0.5) * math.exp(-t * 45)),
     'empty': (0.05, lambda t, p: math.sin(TAU * 1500 * t) * 0.5 * math.exp(-t * 90)),
@@ -415,7 +433,7 @@ class World:
             if avoid and math.hypot(x - avoid[0], z - avoid[1]) < min_dist:
                 continue
             return x, z
-        return 0.0, 0.0
+        return self.spawns[0] if self.spawns else (0.0, 0.0)
 
 
 # ====================================================================== effects (pooled)
@@ -574,8 +592,9 @@ class Enemy:
             part(self.arms[1], (0, -0.55, 0.22), (0.08, 0.1, 0.5), H('#22252b'))
         self.bar = Entity(parent=self.root, y=2.05, billboard=True, enabled=False)
         Entity(parent=self.bar, model='quad', scale=(0.9, 0.1), color=Color(0, 0, 0, .7))
+        ally = bool(G.player and self.team == G.player.team)
         self.bar_fg = Entity(parent=self.bar, model='quad', origin_x=-.5, x=-.45, z=-0.01, scale=(0.9, 0.08),
-                             color=H('#ff4040'))
+                             color=H('#4a9dff') if ally else H('#ff4040'))
 
     # ---- movement helper with stuck-detection
     def go(self, ux, uz, speed, dt):
@@ -614,8 +633,10 @@ class Enemy:
                 self.target = attacker
         pos = point or (self.x, self.y + self.height * 0.7, self.z)
         blood = mix(H(sp['color']), WHITE, 0.2) if self.team == 'undead' else Color(1, .75, .3, 1)
-        G.fx.burst(pos, blood, n=7 if not head else 12, speed=4, size=0.08, life=0.45)
-        G.sfx('thud', (self.x, self.y, self.z), 0.8, random.uniform(0.9, 1.2))
+        n = 12 if head else max(4, min(9, int(amount * 0.25) + 3))
+        G.fx.burst(pos, blood, n=n, speed=4, size=0.08, life=0.45)
+        G.sfx('thud', (self.x, self.y, self.z), 0.8 if head or amount >= 20 else 0.55,
+              random.uniform(0.9, 1.2))
         self.bar.enabled = True
         self.bar_fg.scale_x = 0.9 * max(0.0, self.hp) / self.max_hp
         if self.hp <= 0:
@@ -647,6 +668,8 @@ class Enemy:
         if self.burst >= 4:
             self.burst, self.cool = 0, random.uniform(0.7, 1.3)
         spread = 0.012 + dist * 0.0028
+        if self.team != 'undead':             # PvP bots get more accurate on higher difficulty
+            spread *= 1.35 - 0.2 * SETTINGS['difficulty']
         d = Vec3(aim[0] - o[0], aim[1] - o[1], aim[2] - o[2]).normalized()
         d = (d + Vec3(random.uniform(-1, 1), random.uniform(-1, 1), random.uniform(-1, 1)) * spread).normalized()
         t, victim, point, nrm = G.hitscan(self, o, (d.x, d.y, d.z), sp['range'])
@@ -782,6 +805,7 @@ class Player:
         self.yaw, self.pitch = random.uniform(0, 360), 0.0
         self.height, self.eye = 1.8, EYE_STAND
         self.kick = self.shake = self.roll = 0.0
+        self.jump_buf = self.coyote = 0.0
         self.invuln, self.since_hit, self.respawn_t, self.look_grace = 2.0, 99.0, 0.0, 2
         self.ent = Entity(position=(x, 0, z), rotation_y=self.yaw)
         self.head = Entity(parent=self.ent, y=EYE_STAND)
@@ -844,6 +868,8 @@ class Player:
         mv = min(1.0, math.hypot(self.vx, self.vz) / 6)
         sp = w['spread'] * (1 + mv * 1.5 + (0 if self.grounded else 1.5)) * (1 - 0.65 * self.ads)
         mz = self.muzzle.world_position
+        tracer_from = org if self.scoped else (mz.x, mz.y, mz.z)
+        hits, head_hit, killed = 0, False, False
         for i in range(w['pellets']):
             a, rr = random.uniform(0, TAU), math.sqrt(random.random()) * sp
             d = (f + r * (math.cos(a) * rr) + u * (math.sin(a) * rr)).normalized()
@@ -854,11 +880,15 @@ class Player:
                 if head:
                     dmg *= w['head']
                 victim.take_damage(dmg, self, point, head)
-                G.hud.hitmarker(head, not victim.alive)
+                hits += 1
+                head_hit = head_hit or head
+                killed = killed or not victim.alive
             elif nrm:
                 G.fx.impact(point, nrm)
             if i < 4:
-                G.fx.tracer((mz.x, mz.y, mz.z), point)
+                G.fx.tracer(tracer_from, point)
+        if hits:                              # one marker/sound per trigger pull, not per pellet
+            G.hud.hitmarker(head_hit, killed)
         # feedback
         G.sfx(w['sound'], vol=1.0, pitch=random.uniform(0.96, 1.05))
         self.kick += w['kick']
@@ -878,13 +908,16 @@ class Player:
             base = WEAPONS[k]['reserve']
             st[1] = min(base * 2, st[1] + math.ceil(base * 0.5))
 
+    def needs_ammo(self):
+        return any(st[1] < WEAPONS[k]['reserve'] * 2 for k, st in self.ammo.items())
+
     def take_damage(self, amount, attacker=None, point=None, head=False):
         if not self.alive or self.invuln > 0:
             return
         amount *= DIFFICULTY[SETTINGS['difficulty']][1]
         self.hp -= amount
         self.since_hit = 0.0
-        G.hud.hurt(min(1.0, amount / 25))
+        G.hud.hurt(min(1.0, amount / 25), attacker)
         self.shake = max(self.shake, 0.25)
         G.sfx('hurt', vol=0.8)
         if self.hp <= 0:
@@ -892,6 +925,10 @@ class Player:
             self.alive = False
             self.respawn_t = 3.0
             self.reloading = False
+            self.ads = 0.0
+            self.scoped = False
+            self.flash_t = 0.0
+            self.flash.enabled = self.flash2.enabled = False
             self.gun.enabled = False
             G.hud.scope(False)
             G.on_kill(self, attacker)
@@ -901,7 +938,9 @@ class Player:
         self.alive, self.hp, self.invuln = True, self.max_hp, 2.5
         self.x, self.z, self.y, self.vx, self.vz, self.vy = x, z, 0.0, 0.0, 0.0, 0.0
         self.head.rotation_z = 0
+        self.ads, self.scoped = 0.0, False
         self.gun.enabled = True
+        G.hud.scope(False)
         for k, st in self.ammo.items():
             st[0] = WEAPONS[k]['mag']
             st[1] = max(st[1], WEAPONS[k]['reserve'] // 2)
@@ -946,9 +985,24 @@ class Player:
             k = min(1.0, (14 if self.grounded else 3) * dt)
             self.vx += (wx * speed - self.vx) * k
             self.vz += (wz * speed - self.vz) * k
-        if held_keys['space'] and self.grounded and not crouch:
-            self.vy, self.grounded = JUMP_SPEED, False
+        # jump with a small input buffer + coyote time (feels less rigid than frame-perfect jumps)
+        self.coyote = 0.1 if self.grounded else max(0.0, self.coyote - dt)
+        self.jump_buf = 0.12 if held_keys['space'] else max(0.0, self.jump_buf - dt)
+        if self.jump_buf > 0 and self.coyote > 0 and not crouch:
+            self.vy, self.grounded, self.jump_buf, self.coyote = JUMP_SPEED, False, 0.0, 0.0
         self.x, self.z = W.push(self.x + self.vx * dt, self.z + self.vz * dt, self.radius, self.y)
+        # soft collision so the player cannot stand inside an enemy
+        for e in G.enemies:
+            if not e.alive or self.y > e.y + e.height - 0.15:
+                continue
+            dx, dz = self.x - e.x, self.z - e.z
+            rad = self.radius + e.radius
+            d2 = dx * dx + dz * dz
+            if 1e-6 < d2 < rad * rad:
+                k = (rad - math.sqrt(d2)) / math.sqrt(d2) * 0.5
+                self.x += dx * k
+                self.z += dz * k
+        self.x, self.z = W.push(self.x, self.z, self.radius, self.y)
         self.vy -= GRAVITY * dt
         ny = self.y + self.vy * dt
         g = W.ground(self.x, self.z, self.radius, self.y)
@@ -1043,13 +1097,15 @@ class Pickup:
 
     def __init__(self, kind, x, z):
         self.kind, self.x, self.z, self.life, self.t, self.dead = kind, x, z, 25.0, random.uniform(0, 6), False
+        self.ground_y = G.world.ground(x, z, 0.2, 99.0)
+        self.base_y = self.ground_y + 0.7
         col = H(self.COLORS[kind])
-        self.root = Entity(position=(x, 0.7, z))
+        self.root = Entity(position=(x, self.base_y, z))
         glow(parent=self.root, model='cube', color=col, scale=0.5)
         glow(parent=self.root, model='cube', color=WHITE, scale=(0.56, 0.12, 0.12) if kind == 'health' else (0.12, 0.56, 0.12))
         if kind == 'health':
             glow(parent=self.root, model='cube', color=WHITE, scale=(0.12, 0.12, 0.56))
-        G.fx.burst((x, 0.7, z), col, n=8, speed=3, size=0.08, life=0.5)
+        G.fx.burst((x, self.base_y, z), col, n=8, speed=3, size=0.08, life=0.5)
 
     def remove(self):
         self.dead = True
@@ -1059,22 +1115,25 @@ class Pickup:
         self.t += dt
         self.life -= dt
         self.root.rotation_y += 110 * dt
-        self.root.y = 0.7 + math.sin(self.t * 3) * 0.12
+        self.root.y = self.base_y + math.sin(self.t * 3) * 0.12
         self.root.enabled = self.life > 4 or int(self.life * 6) % 2 == 0
         if self.life <= 0:
             return self.remove()
         p = G.player
-        if p and p.alive and abs(p.x - self.x) < 1.3 and abs(p.z - self.z) < 1.3 and abs(p.y - 0) < 2.5:
+        if p and p.alive and abs(p.x - self.x) < 1.3 and abs(p.z - self.z) < 1.3 and \
+                abs(p.y - self.ground_y) < 1.8:
             if self.kind == 'health':
                 if p.hp >= p.max_hp:
                     return
                 p.hp = min(p.max_hp, p.hp + 35)
                 G.hud.toast('+35 HEALTH')
             else:
+                if not p.needs_ammo():
+                    return
                 p.give_ammo()
                 G.hud.toast('AMMO REFILLED')
             G.sfx('pickup')
-            G.fx.burst((self.x, 0.8, self.z), H(self.COLORS[self.kind]), n=12, speed=4, size=0.08, life=0.5)
+            G.fx.burst((self.x, self.base_y, self.z), H(self.COLORS[self.kind]), n=12, speed=4, size=0.08, life=0.5)
             self.remove()
 
 
@@ -1102,12 +1161,20 @@ class Survival(Mode):
     def start(self):
         G.add_player('player')
         self.wave, self.left, self.break_t, self.spawn_t, self.score = 0, 0, 3.0, 0.0, 0
+        self.chain, self.chain_t, self.best_chain = 0, 0.0, 0
         G.hud.message('GET READY', 2.0)
+
+    def combo_mult(self):
+        return 1 + min(3, max(0, self.chain - 1) // 3)
 
     def alive_count(self):
         return sum(1 for e in G.enemies if e.alive)
 
     def tick(self, dt):
+        if self.chain_t > 0:
+            self.chain_t -= dt
+            if self.chain_t <= 0:
+                self.chain = 0
         if self.break_t > 0:
             self.break_t -= dt
             if self.break_t <= 0:
@@ -1146,21 +1213,33 @@ class Survival(Mode):
 
     def on_kill(self, victim, killer):
         if killer is G.player and victim is not G.player:
-            self.score += victim.spec['score'] * max(1, self.wave)
+            if self.chain_t <= 0:
+                self.chain = 0
+            prev = self.combo_mult()
+            self.chain += 1
+            self.chain_t = 4.0
+            self.best_chain = max(self.best_chain, self.chain)
+            mult = self.combo_mult()
+            self.score += victim.spec['score'] * max(1, self.wave) * mult
+            if mult > prev and mult > 1:
+                G.hud.toast(f'x{mult} COMBO')
             if random.random() < 0.22:
                 G.spawn_pickup(random.choice(('health', 'ammo')), victim.x, victim.z)
 
     def hud_text(self):
+        combo = f'   |   x{self.combo_mult()} COMBO' if self.chain >= 4 else ''
         if self.break_t > 0 and self.wave > 0:
-            return f'NEXT WAVE IN {int(self.break_t) + 1}   |   SCORE {self.score}'
-        return f'WAVE {self.wave}   |   ZOMBIES {self.left + self.alive_count()}   |   SCORE {self.score}'
+            return f'NEXT WAVE IN {int(self.break_t) + 1}   |   SCORE {self.score}{combo}'
+        return f'WAVE {self.wave}   |   ZOMBIES {self.left + self.alive_count()}   |   SCORE {self.score}{combo}'
 
     def player_died(self):
         k = G.stats['You']['k']
-        G.end_game('YOU DIED', f'Reached wave {self.wave}\nKills: {k}     Score: {self.score}')
+        G.end_game('YOU DIED', f'Reached wave {self.wave}\nKills: {k}     Score: {self.score}\n'
+                               f'Best streak: {self.best_chain}')
 
     def scoreboard(self):
-        return f"SURVIVAL\nWave {self.wave}   Kills {G.stats['You']['k']}   Score {self.score}"
+        return (f"SURVIVAL\nWave {self.wave}   Kills {G.stats['You']['k']}   Score {self.score}\n"
+                f"Best streak: {self.best_chain}")
 
 
 class TeamDeathmatch(Mode):
@@ -1253,6 +1332,13 @@ class HUD:
             self.hm.append(Entity(parent=self.root, model='quad', scale=(0.014, 0.003), rotation_z=rot,
                                   position=(sx * 0.016, sy * 0.016), enabled=False))
         self.hm_t = 0.0
+        # damage direction indicator (dash placed around the crosshair)
+        self.dmg_arrows = []
+        for _ in range(8):
+            a = Entity(parent=self.root, model='quad', color=Color(1, .25, .2, 0), scale=(0.055, 0.008),
+                       z=0.5, enabled=False)
+            self.dmg_arrows.append([a, 0.0])
+        self.dmg_i = 0
         # health
         Entity(parent=self.root, model='quad', color=Color(0, 0, 0, .5), scale=(0.32, 0.034), position=(L + 0.16, -0.43))
         self.hp_fg = Entity(parent=self.root, model='quad', color=H('#ff4a5a'), origin_x=-.5, position=(L, -0.43),
@@ -1262,7 +1348,10 @@ class HUD:
         self.ammo_txt = T('', origin=(.5, 0), position=(R, -0.4), scale=3)
         self.wname = T('', origin=(.5, 0), position=(R, -0.45), scale=1.3, color=Color(.8, .85, 1, 1))
         # slots
-        self.slots = [T(f'{i + 1}', origin=(0, 0), position=(-0.2 + i * 0.1, -0.485), scale=1.1) for i in range(len(WEAPONS))]
+        n_slots, slot_gap = len(WEAPONS), 0.105
+        x0 = -(n_slots - 1) * slot_gap / 2
+        self.slots = [T(f'{i + 1}', origin=(0, 0), position=(x0 + i * slot_gap, -0.485), scale=1.05)
+                      for i in range(n_slots)]
         self.sel = -1
         # top
         self.mode_txt = T('', origin=(0, 0), position=(0, 0.46), scale=1.5)
@@ -1284,8 +1373,9 @@ class HUD:
         Entity(parent=self.scope_e, model='quad', color=BLACK, scale=(0.95, 0.002))
         Entity(parent=self.scope_e, model='quad', color=BLACK, scale=(0.002, 0.95))
         # controls hint
-        self.hint = T('WASD move | LMB shoot | RMB aim | R reload | 1-5 weapons | Shift sprint | Ctrl crouch | Tab scores',
-                      origin=(0, 0), position=(0, -0.495), scale=0.9, color=Color(1, 1, 1, .35))
+        self.hint = T(f'WASD move | LMB shoot | RMB aim | R reload | 1-{len(WEAPONS)} weapons | Shift sprint | '
+                      'Ctrl crouch | Tab scores', origin=(0, 0), position=(0, -0.495), scale=0.9,
+                      color=Color(1, 1, 1, .35))
         self.hint_t = 12.0
 
     def set(self, key, widget, value):
@@ -1293,8 +1383,19 @@ class HUD:
             self.cache[key] = value
             widget.text = value
 
-    def hurt(self, k):
+    def hurt(self, k, attacker=None):
         self.vig_k = max(getattr(self, 'vig_k', 0), 0.25 + k * 0.5)
+        if attacker is not None and G.player:
+            p = G.player
+            ang = math.degrees(math.atan2(attacker.x - p.x, attacker.z - p.z))
+            rel = angle_diff(p.yaw, ang)
+            slot = self.dmg_arrows[self.dmg_i]
+            self.dmg_i = (self.dmg_i + 1) % len(self.dmg_arrows)
+            a = slot[0]
+            a.enabled = True
+            a.position = (math.sin(math.radians(rel)) * 0.16, math.cos(math.radians(rel)) * 0.16)
+            a.rotation_z = -rel
+            slot[1] = 1.1
 
     def hitmarker(self, head, kill):
         col = H('#ffd23b') if head else (H('#ff4040') if kill else WHITE)
@@ -1336,6 +1437,15 @@ class HUD:
             if self.hm_t <= 0:
                 for h in self.hm:
                     h.enabled = False
+        # damage direction dashes fade out
+        for slot in self.dmg_arrows:
+            arrow, t = slot
+            if t > 0:
+                t -= dt
+                slot[1] = t
+                arrow.color = Color(1, .25, .2, max(0.0, min(1.0, t / 0.55)) * 0.95)
+                if t <= 0:
+                    arrow.enabled = False
         # health
         self.hp_fg.scale_x = 0.32 * p.hp / p.max_hp
         self.set('hp', self.hp_txt, f'{int(math.ceil(p.hp))}')
@@ -1355,7 +1465,6 @@ class HUD:
             self.reload_fg.scale_x = 0.12 * (1 - p.reload_t / w['reload'])
         # info
         s = G.stats['You']
-        extra = f"   SCORE {G.mode.score}" if isinstance(G.mode, Survival) else ''
         self.set('kills', self.kills_txt, f"KILLS {s['k']}    DEATHS {s['d']}")
         self.set('mode', self.mode_txt, G.mode.hud_text())
         # feed
@@ -1439,9 +1548,9 @@ class Menu:
         self._button(s, 'PLAY', 0.12, lambda: self.show('mode'))
         self._button(s, 'SETTINGS', 0.03, lambda: (setattr(self, 'settings_back', 'main'), self.show('settings')))
         self._button(s, 'QUIT', -0.06, application.quit)
-        Text('WASD move   Mouse aim   LMB shoot   RMB aim   R reload\n1-5 / wheel weapons   Shift sprint   Ctrl crouch   '
-             'Space jump\nTab scoreboard   Esc pause', parent=s, origin=(0, 0), y=-0.27, scale=0.95,
-             color=Color(1, 1, 1, .55))
+        Text(f'WASD move   Mouse aim   LMB shoot   RMB aim   R reload\n1-{len(WEAPONS)} / wheel weapons   '
+             'Shift sprint   Ctrl crouch   Space jump\nTab scoreboard   Esc pause', parent=s, origin=(0, 0), y=-0.27,
+             scale=0.95, color=Color(1, 1, 1, .55))
 
     def _modes(self):
         s = self._screen('mode', 'GAME MODE')
@@ -1594,7 +1703,7 @@ class Game:
             s = min((math.hypot(x - f.x, z - f.z) for f in foes), default=50.0) + random.random() * 4
             if s > bs:
                 best, bs = (x, z), s
-        return best or (0.0, 0.0)
+        return best or (self.world.spawns[0] if self.world.spawns else (0.0, 0.0))
 
     def add_player(self, team):
         self.reg('You')
@@ -1680,7 +1789,11 @@ class Game:
         self.state = 'playing'
         mouse.locked = True
         self.menu.hide()
-        self.player.look_grace = 3
+        if self.hud and abs(self.hud.A - window.aspect_ratio) > 0.01:
+            self.hud.destroy()                 # fullscreen / window resize while paused
+            self.hud = HUD()
+        if self.player:
+            self.player.look_grace = 3
 
     def to_menu(self):
         self.clear_game()
@@ -1741,9 +1854,14 @@ class Game:
             if self.state == 'playing':
                 self.pause()
             elif self.state == 'paused':
-                self.resume()
+                if self.menu.cur in (None, 'pause'):
+                    self.resume()
+                else:
+                    self.menu.back()       # e.g. leave the settings sub-screen first
             elif self.state == 'menu':
                 self.menu.back()
+            elif self.state == 'over':
+                self.to_menu()
             return
         if self.state != 'playing' or not self.player.alive:
             return
@@ -1752,7 +1870,7 @@ class Game:
             p.buf = 0.15
         elif key == 'r':
             p.start_reload()
-        elif key in ('1', '2', '3', '4', '5'):
+        elif key.isdigit() and 1 <= int(key) <= len(p.ids):
             p.switch(int(key) - 1)
         elif key == 'scroll up':
             p.switch(p.cur - 1)

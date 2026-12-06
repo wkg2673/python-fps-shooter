@@ -2,6 +2,7 @@ import array
 import json
 import math
 import random
+from turtle import color
 import wave
 from pathlib import Path
 
@@ -24,6 +25,7 @@ SETTINGS_FILE = APP_DIR / 'neon_arena_settings.json'
 GRAVITY, JUMP_SPEED, STEP_H = 24.0, 8.0, 0.55
 EYE_STAND, EYE_CROUCH = 1.7, 1.15
 MAX_PARTICLES = 160
+XRAY_MODE = False
 
 # ====================================================================== helpers
 def H(s):
@@ -562,6 +564,9 @@ class Enemy:
         self.arm_pose = 0.0
         self._build(color if color is not None else H(sp['color']))
 
+        if getattr(G, 'xray_mode', False):
+            self.set_xray(True)
+
     def _build(self, body):
         sp = self.spec
         self.parts = []
@@ -595,6 +600,17 @@ class Enemy:
         ally = bool(G.player and self.team == G.player.team)
         self.bar_fg = Entity(parent=self.bar, model='quad', origin_x=-.5, x=-.45, z=-0.01, scale=(0.9, 0.08),
                              color=H('#4a9dff') if ally else H('#ff4040'))
+
+    def set_xray(self, enabled):
+        for e, original_color in self.parts:
+            if enabled:
+                e.setColorScale(1, 0.05, 0.05, 1)
+                e.setDepthTest(False)
+                e.setDepthWrite(False)
+            else:
+                e.clearColorScale()
+                e.setDepthTest(True)
+                e.setDepthWrite(True)
 
     # ---- movement helper with stuck-detection
     def go(self, ux, uz, speed, dt):
@@ -1627,6 +1643,7 @@ class Game:
         self.timers, self.stats, self.last = [], {}, ('survival', 'arena')
         self.orbit, self.clock, self.pick_t = 0.0, 0.0, 10.0
         self.sound, self.fx, self.menu = Sound(), FX(), None
+        self.xray_mode = False
 
     # ---- helpers
     def sfx(self, name, pos=None, vol=1.0, pitch=1.0):
@@ -1855,7 +1872,19 @@ class Game:
             return
         if self.state != 'playing' or not self.player.alive:
             return
+        
+        if key == 'd' and held_keys['control'] and held_keys['shift']:
+            self.xray_mode = not getattr(self, 'xray_mode', False)
+
+            for enemy in G.fighters:
+                if isinstance(enemy, Enemy):
+                    enemy.set_xray(self.xray_mode)
+
+            print("X-RAY MODE:", "ON" if self.xray_mode else "OFF")
+            return
+        
         p = self.player
+
         if key == 'left mouse down':
             p.buf = 0.15
         elif key == 'r':

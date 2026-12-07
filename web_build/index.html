@@ -188,7 +188,7 @@ const WHITE = col('#ffffff'), BLACK = col('#000000');
 const GRAVITY = 24, JUMP_SPEED = 8, STEP_H = 0.55, EYE_STAND = 1.7, EYE_CROUCH = 1.15, MAX_PARTICLES = 200;
 
 /* ------------------------------------------------------------- settings */
-const DEFAULTS = {sensitivity: 40, fov: 90, volume: 0.7, difficulty: 1, show_fps: false, quality: 1, best_wave: 0, best_score: 0};
+const DEFAULTS = {sensitivity: 40, fov: 90, volume: 0.7, difficulty: 1, show_fps: true, quality: 1, best_wave: 0, best_score: 0};
 const SETTINGS = Object.assign({}, DEFAULTS);
 try { Object.assign(SETTINGS, JSON.parse(localStorage.getItem('neon_arena_v1') || '{}')); } catch (e) {}
 const DIFFICULTY = [['Easy', 0.65, 0.8], ['Normal', 1.0, 1.0], ['Hard', 1.5, 1.35]];   // name, dmg to player, zombie hp

@@ -1,6 +1,7 @@
 # Neon Arena
 
 A compact, single-file 3D first-person shooter written in Python with **Ursina / Panda3D**. Every model, texture, map and sound effect is generated at runtime, so there are no external asset packs to install.
+[LIVE DEMO](https://python-fps-shooter.netlify.app/)
 
 <img width="3439" height="1439" alt="Screenshot 2026-12-06 215515" src="https://github.com/user-attachments/assets/fd6aff78-2067-4e85-8991-f73e02a3a602" />
 <img width="2734" height="1148" alt="Screenshot 2026-12-06 215632" src="https://github.com/user-attachments/assets/2b490c7a-873a-400f-83be-b25782b2c1ef" />
